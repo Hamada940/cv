@@ -961,4 +961,357 @@ app.post('/api/settings', (req, res) => {
         connectToVHelper(req.body.country);
     }
     
-    res.json({
+    res.json({ success: true, settings: dashboardSettings });
+});
+
+// --- Item Explorer ---
+app.post('/api/item-explorer', async (req, res) => {
+    try {
+        const {
+            country = dashboardSettings.country || DEFAULT_COUNTRY,
+            asin = '',
+            title = '',
+            queue = 'all',
+            page = 1,
+            etvMin = '',
+            etvMax = '',
+            priceMin = '',
+            priceMax = '',
+            unavailable = 'all',
+            matchHighlightKeywords = false,
+            ignoreHideKeywords = false,
+            orderBy = 'date_added_desc'
+        } = req.body || {};
+
+        const identity = identityManager.getCurrentIdentity();
+        let uuid, privateKey;
+        if (identity) {
+            uuid = identity.uuid;
+            privateKey = identity.privateKey;
+        } else {
+            const uuidData = await getOrCreateUUID(country);
+            uuid = uuidData.uuid;
+            privateKey = ECDSA_PRIVATE_JWK;
+        }
+
+        const cid = getCID(country, uuid);
+
+        const payload = {
+            api_version: 5,
+            app_version: APP_VERSION,
+            action: 'item_explorer',
+            country: country,
+            uuid: uuid,
+            cid: cid,
+            asin: asin,
+            title: title,
+            orderBy: orderBy,
+            queue: queue,
+            page: page,
+            etvMin: etvMin,
+            etvMax: etvMax,
+            priceMin: priceMin,
+            priceMax: priceMax,
+            unavailable: unavailable,
+            matchHighlightKeywords: matchHighlightKeywords,
+            ignoreHideKeywords: ignoreHideKeywords
+        };
+
+        const dataString = JSON.stringify(payload);
+        const signature = signECDSA(privateKey, dataString);
+        const signedPayload = { ...payload, s: signature, pk: ECDSA_PUBLIC_JWK };
+
+        const apiUrl = identityManager.getApiUrl();
+        const response = await axios.post(apiUrl, signedPayload, {
+            headers: { 'Content-Type': 'application/json' },
+            timeout: 30000
+        });
+
+        if (response.data && response.data.ok === 'ok') {
+            res.json({ success: true, data: response.data });
+        } else {
+            res.status(400).json({ success: false, error: response.data?.error || 'Item explorer failed' });
+        }
+    } catch (err) {
+        console.error('Item Explorer error:', err.message);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/item-explorer/variants', async (req, res) => {
+    try {
+        const { asin, country = dashboardSettings.country || DEFAULT_COUNTRY } = req.body || {};
+        if (!asin) return res.status(400).json({ success: false, error: 'Missing ASIN' });
+
+        const identity = identityManager.getCurrentIdentity();
+        let uuid, privateKey;
+        if (identity) {
+            uuid = identity.uuid;
+            privateKey = identity.privateKey;
+        } else {
+            const uuidData = await getOrCreateUUID(country);
+            uuid = uuidData.uuid;
+            privateKey = ECDSA_PRIVATE_JWK;
+        }
+
+        const cid = getCID(country, uuid);
+
+        const payload = {
+            api_version: 5,
+            app_version: APP_VERSION,
+            action: 'item_explorer_variants',
+            country: country,
+            uuid: uuid,
+            cid: cid,
+            asin: asin
+        };
+
+        const dataString = JSON.stringify(payload);
+        const signature = signECDSA(privateKey, dataString);
+        const signedPayload = { ...payload, s: signature, pk: ECDSA_PUBLIC_JWK };
+
+        const apiUrl = identityManager.getApiUrl();
+        const response = await axios.post(apiUrl, signedPayload, {
+            headers: { 'Content-Type': 'application/json' },
+            timeout: 15000
+        });
+
+        if (response.data && response.data.ok === 'ok') {
+            res.json({ success: true, data: response.data });
+        } else {
+            res.status(400).json({ success: false, error: response.data?.error || 'Variants fetch failed' });
+        }
+    } catch (err) {
+        console.error('Variants error:', err.message);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/item-explorer/broadcast-log', async (req, res) => {
+    try {
+        const { asin, country = dashboardSettings.country || DEFAULT_COUNTRY } = req.body || {};
+        if (!asin) return res.status(400).json({ success: false, error: 'Missing ASIN' });
+
+        const identity = identityManager.getCurrentIdentity();
+        let uuid, privateKey;
+        if (identity) {
+            uuid = identity.uuid;
+            privateKey = identity.privateKey;
+        } else {
+            const uuidData = await getOrCreateUUID(country);
+            uuid = uuidData.uuid;
+            privateKey = ECDSA_PRIVATE_JWK;
+        }
+
+        const cid = getCID(country, uuid);
+
+        const payload = {
+            api_version: 5,
+            app_version: APP_VERSION,
+            action: 'item_explorer_broadcast_log',
+            country: country,
+            uuid: uuid,
+            cid: cid,
+            asin: asin
+        };
+
+        const dataString = JSON.stringify(payload);
+        const signature = signECDSA(privateKey, dataString);
+        const signedPayload = { ...payload, s: signature, pk: ECDSA_PUBLIC_JWK };
+
+        const apiUrl = identityManager.getApiUrl();
+        const response = await axios.post(apiUrl, signedPayload, {
+            headers: { 'Content-Type': 'application/json' },
+            timeout: 15000
+        });
+
+        if (response.data && response.data.ok === 'ok') {
+            res.json({ success: true, data: response.data });
+        } else {
+            res.status(400).json({ success: false, error: response.data?.error || 'Broadcast log fetch failed' });
+        }
+    } catch (err) {
+        console.error('Broadcast log error:', err.message);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// --- Stats ---
+app.get('/api/stats', (req, res) => {
+    const country = req.query.country || dashboardSettings.country || DEFAULT_COUNTRY;
+    const items = allItems.filter(i => i.country === country);
+    
+    const now = Date.now();
+    const hourAgo = now - 3600000;
+    const dayAgo = now - 86400000;
+    const weekAgo = now - 604800000;
+    
+    const stats = {
+        total: items.length,
+        lastHour: items.filter(i => new Date(i.date).getTime() > hourAgo).length,
+        lastDay: items.filter(i => new Date(i.date).getTime() > dayAgo).length,
+        lastWeek: items.filter(i => new Date(i.date).getTime() > weekAgo).length,
+        byQueue: {},
+        byPrice: { zero: 0, under50: 0, under100: 0, over100: 0 },
+        byETV: { zero: 0, under50: 0, under100: 0, over100: 0 },
+        topBrands: {},
+        topKeywords: {},
+        hourly: [],
+        daily: [],
+        monthly: []
+    };
+
+    const hourMap = {};
+    items.forEach(item => {
+        const date = new Date(item.date);
+        const hourKey = `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')} ${String(date.getHours()).padStart(2,'0')}:00`;
+        hourMap[hourKey] = (hourMap[hourKey] || 0) + 1;
+        
+        stats.byQueue[item.queue] = (stats.byQueue[item.queue] || 0) + 1;
+        
+        const price = parseFloat(String(item.price).replace(/[^0-9.]/g, ''));
+        if (!isNaN(price)) {
+            if (price === 0) stats.byPrice.zero++;
+            else if (price < 50) stats.byPrice.under50++;
+            else if (price < 100) stats.byPrice.under100++;
+            else stats.byPrice.over100++;
+        }
+        
+        const etv = parseFloat(String(item.etv || item.price).replace(/[^0-9.]/g, ''));
+        if (!isNaN(etv)) {
+            if (etv === 0) stats.byETV.zero++;
+            else if (etv < 50) stats.byETV.under50++;
+            else if (etv < 100) stats.byETV.under100++;
+            else stats.byETV.over100++;
+        }
+        
+        if (item.brand && item.brand !== 'Unknown') {
+            stats.topBrands[item.brand] = (stats.topBrands[item.brand] || 0) + 1;
+        }
+        
+        pinnedKeywords.forEach(kw => {
+            if (item.title && item.title.toLowerCase().includes(kw.toLowerCase())) {
+                stats.topKeywords[kw] = (stats.topKeywords[kw] || 0) + 1;
+            }
+        });
+    });
+
+    const sortedHours = Object.keys(hourMap).sort();
+    stats.hourly = sortedHours.map(h => ({ hour: h, count: hourMap[h] }));
+
+    stats.topBrands = Object.entries(stats.topBrands)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 20)
+        .reduce((obj, [key, val]) => ({ ...obj, [key]: val }), {});
+
+    stats.topKeywords = Object.entries(stats.topKeywords)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 20)
+        .reduce((obj, [key, val]) => ({ ...obj, [key]: val }), {});
+
+    res.json(stats);
+});
+
+// --- Webhooks ---
+app.post('/api/webhook', async (req, res) => {
+    try {
+        const { url, secret, enabled } = req.body || {};
+        dashboardSettings.webhookUrl = url || dashboardSettings.webhookUrl;
+        dashboardSettings.webhookSecret = secret || dashboardSettings.webhookSecret;
+        dashboardSettings.enableWebhooks = enabled !== undefined ? enabled : dashboardSettings.enableWebhooks;
+        saveJSON(SETTINGS_FILE, dashboardSettings);
+        io.emit('settingsUpdated', dashboardSettings);
+        res.json({ success: true, settings: dashboardSettings });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/webhook/test', async (req, res) => {
+    try {
+        const { url } = req.body || {};
+        if (!url) return res.status(400).json({ success: false, error: 'Missing webhook URL' });
+        const testPayload = {
+            event: 'test',
+            message: 'VHelper Dashboard webhook test successful!',
+            timestamp: Date.now()
+        };
+        await axios.post(url, testPayload, {
+            headers: { 'Content-Type': 'application/json' },
+            timeout: 5000
+        });
+        res.json({ success: true, message: 'Test webhook sent successfully' });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// --- Custom Sounds ---
+const customSounds = {};
+app.get('/api/custom-sounds', (req, res) => {
+    res.json(customSounds);
+});
+
+app.post('/api/custom-sounds', (req, res) => {
+    const { id, name, data, mimeType } = req.body || {};
+    if (!id || !name || !data || !mimeType) {
+        return res.status(400).json({ success: false, error: 'Missing required fields' });
+    }
+    customSounds[id] = { id, name, data, mimeType, sizeBytes: Buffer.from(data, 'base64').length };
+    res.json({ success: true, sound: customSounds[id] });
+});
+
+app.delete('/api/custom-sounds/:id', (req, res) => {
+    const { id } = req.params;
+    if (customSounds[id]) {
+        delete customSounds[id];
+        res.json({ success: true });
+    } else {
+        res.status(404).json({ success: false, error: 'Sound not found' });
+    }
+});
+
+// ============================================================
+// START SERVER
+// ============================================================
+const PORT = process.env.PORT || 3000;
+
+server.listen(PORT, async () => {
+    console.log(`\n🍟♤ ｃ𝓐𝐓 🐟🎁`);
+    console.log(`VHelper Dashboard Ultimate running on port ${PORT}`);
+    console.log(`Username: ${DASHBOARD_USERNAME}`);
+    console.log(`Password: ${DASHBOARD_PASSWORD}\n`);
+    
+    // Ensure we have an identity
+    let identity = identityManager.getCurrentIdentity();
+    if (!identity) {
+        console.log('[Init] No identity found, generating one...');
+        try {
+            identity = await identityManager.generateNewIdentity(dashboardSettings.country || DEFAULT_COUNTRY);
+            console.log('[Init] Generated new identity:', identity.uuid);
+        } catch (e) {
+            console.error('[Init] Failed to generate identity:', e.message);
+        }
+    }
+    
+    // Auto-connect to default country
+    connectToVHelper(dashboardSettings.country || DEFAULT_COUNTRY);
+    
+    // Also connect to all supported countries - with delay to avoid rate limiting
+    let delay = 2000;
+    SUPPORTED_COUNTRIES.forEach(country => {
+        if (country !== dashboardSettings.country) {
+            setTimeout(() => connectToVHelper(country), delay);
+            delay += 3000;
+        }
+    });
+});
+
+// Graceful shutdown
+process.on('SIGINT', () => {
+    console.log('\nShutting down...');
+    Object.values(countrySockets).forEach(socket => {
+        try { socket.disconnect(); } catch(e) {}
+    });
+    server.close(() => process.exit(0));
+});
